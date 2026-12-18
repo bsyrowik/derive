@@ -9,7 +9,7 @@
   "scripts": {
     "serve": "NODE_OPTIONS=--openssl-legacy-provider webpack-dev-server",
     "lint": "eslint src/*",
-    "build": "NODE_OPTIONS=--openssl-legacy-provider webpack -p"
+    "build": "NODE_OPTIONS=--openssl-legacy-provider webpack -p && mkdir -p dist && cp index.html style.css bundle.js dist/"
   },
   "author": "Erik Price <github@erikprice.net>",
   "license": "MIT",
