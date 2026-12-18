@@ -50,10 +50,114 @@ form {
     display: inline-block;
 }
 
-.form-row > input, select, button {
+.form-row > input,
+.form-row > select,
+.form-row > button {
     width: 200px;
     display: inline-block;
     box-sizing: border-box;
+}
+
+.form-group {
+    margin-top: 12px;
+    padding: 8px 12px 12px;
+}
+
+.row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.row > label {
+    min-width: 150px;
+    display: inline-block;
+}
+
+.row > input, .row > select {
+    width: 200px;
+    box-sizing: border-box;
+}
+
+.range-value {
+    min-width: 36px;
+    font-size: 0.9em;
+    color: #555;
+}
+
+.config-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 6px;
+}
+
+.form-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 12px;
+}
+
+.config-actions button,
+.form-actions button {
+    width: auto;
+    flex: 1;
+    padding: 6px 12px;
+    cursor: pointer;
+}
+
+.config-status {
+    margin-top: 8px;
+    font-size: 0.9em;
+    color: #2e7d32;
+}
+
+.config-status.failures {
+    color: red;
+}
+
+.export-preview {
+    margin-top: 10px;
+    font-size: 0.9em;
+    color: #555;
+}
+
+.export-preview.failures {
+    color: red;
+}
+
+.leaflet-bar button.active-tool,
+.leaflet-bar button.active-tool:hover {
+    background-color: #1976d2;
+    color: #fff;
+}
+
+.coord-readout {
+    background: rgba(20, 20, 20, 0.85);
+    color: #fff;
+    padding: 6px 10px;
+    border-radius: 4px;
+    font-family: monospace;
+    font-size: 12px;
+    line-height: 1.4;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+    pointer-events: none;
+}
+
+.coord-readout-hint {
+    color: #ccc;
+    font-family: Avenir, Helvetica Neue, Segoe UI, Helvetica, arial, sans-serif;
+    font-size: 11px;
+}
+
+.export-corner-marker {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: #ffeb3b;
+    border: 2px solid #222;
+    box-sizing: border-box;
+    cursor: move;
 }
 
 .failures {
