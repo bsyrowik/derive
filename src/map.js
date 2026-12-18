@@ -9,9 +9,10 @@ import * as ui from './ui';
 // Los Angeles is the center of the universe
 const INIT_COORDS = [34.0522, -118.243];
 
-// This key is restricted to erik.github.io. If you want your own:
+// Injected at build time (see webpack.config.js). Get a key at:
 //   - https://carto.com/basemaps/apikey/
-const CARTO_API_KEY = 'cb1_3ug7_1_c69b600fa381d6dbc1d370b5';
+// and restrict it to your site's domain in the Carto dashboard.
+const CARTO_API_KEY = process.env.CARTO_API_KEY;
 
 
 const DEFAULT_OPTIONS = {
