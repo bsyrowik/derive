@@ -11,7 +11,7 @@ import { exportMapToPng } from './export';
 
 
 // Vancouver is the center of the universe
-const INIT_COORDS = [49.250, -123.119];
+const INIT_COORDS = [49.249, -123.119];
 
 // Injected at build time (see webpack.config.js). Get a key at:
 //   - https://carto.com/basemaps/apikey/
