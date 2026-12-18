@@ -23,7 +23,21 @@ function parseXML(xmlString) {
 
 function getTextContent(element, tagName) {
     const el = element.querySelector(tagName);
-    return el ? el.textContent : null;
+    if (!el || !el.textContent) {
+        return null;
+    }
+    const trimmed = el.textContent.trim();
+    return trimmed || null;
+}
+
+function getDirectChildTextContent(element, tagName) {
+    for (const child of Array.from(element.children)) {
+        if (child.localName === tagName || child.tagName === tagName) {
+            const trimmed = child.textContent ? child.textContent.trim() : '';
+            return trimmed || null;
+        }
+    }
+    return null;
 }
 
 function queryElements(element, tagName) {
@@ -42,8 +56,8 @@ function extractGPXTracks(gpx) {
     const parsedTracks = [];
 
     for (const trk of tracks) {
-        const name = getTextContent(trk, 'name') || 'untitled';
-        const activityType = getTextContent(trk, 'type') || null;
+        const name = getDirectChildTextContent(trk, 'name') || getTextContent(trk, 'name') || 'untitled';
+        const activityType = getDirectChildTextContent(trk, 'type') || getTextContent(trk, 'type') || null;
         let timestamp;
 
         for (const trkseg of queryElements(trk, 'trkseg')) {
@@ -75,7 +89,8 @@ function extractGPXTracks(gpx) {
     }
 
     for (const rte of routes) {
-        const name = getTextContent(rte, 'name') || 'untitled';
+        const name = getDirectChildTextContent(rte, 'name') || getTextContent(rte, 'name') || 'untitled';
+        const activityType = getDirectChildTextContent(rte, 'type') || getTextContent(rte, 'type') || null;
         let timestamp;
         const points = [];
 
@@ -97,7 +112,7 @@ function extractGPXTracks(gpx) {
         }
 
         if (points.length > 0) {
-            parsedTracks.push({ timestamp, points, name });
+            parsedTracks.push({ timestamp, points, name, activityType });
         }
     }
 
@@ -113,9 +128,9 @@ function extractTCXTracks(tcx, name) {
     }
 
     const parsedTracks = [];
-    const activityType = activities[0].getAttribute('Sport') || null;
 
     for (const activity of activities) {
+        const activityType = activity.getAttribute('Sport') || null;
         const laps = queryElements(activity, 'Lap');
 
         for (const lap of laps) {
@@ -172,7 +187,9 @@ function extractFITTracks(fit, name) {
 
     let timestamp;
     const points = [];
-    const activityType = fit.sport ? fit.sport.sport.toLowerCase() : null;
+    const activityType = (fit.sport && fit.sport.sport)
+        ? String(fit.sport.sport).toLowerCase()
+        : null;
     for (const record of fit.records) {
         if (record.position_lat && record.position_long) {
             points.push({

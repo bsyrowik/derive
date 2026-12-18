@@ -1,13 +1,17 @@
 import leaflet from 'leaflet';
-import leafletImage from 'leaflet-image';
 import 'leaflet-providers';
 import 'leaflet-easybutton';
 
 import * as ui from './ui';
+import {
+    normalizeOptions,
+    getTrackStyle,
+} from './options';
+import { exportMapToPng } from './export';
 
 
-// Los Angeles is the center of the universe
-const INIT_COORDS = [34.0522, -118.243];
+// Vancouver is the center of the universe
+const INIT_COORDS = [49.250, -123.119];
 
 // Injected at build time (see webpack.config.js). Get a key at:
 //   - https://carto.com/basemaps/apikey/
@@ -15,49 +19,25 @@ const INIT_COORDS = [34.0522, -118.243];
 const CARTO_API_KEY = process.env.CARTO_API_KEY;
 
 
-const DEFAULT_OPTIONS = {
-    theme: 'CartoDB.DarkMatter',
-    lineOptions: {
-        color: '#0CB1E8',
-        weight: 1,
-        opacity: 0.5,
-        smoothFactor: 1,
-        overrideExisting: true,
-        detectColors: true,
-    },
-    markerOptions: {
-        color: '#00FF00',
-        weight: 3,
-        radius: 5,
-        opacity: 0.5
-    }
-};
-
-// Color mapping for different activity types
-const ACTIVITY_COLORS = {
-    'walking': '#ffc0cb',
-    'hiking': '#ffc0cb',
-    'running': '#ff0000',
-    'cycling': '#00ff00',
-    'swimming': '#0000ff',
-};
-
-
 export default class GpxMap {
     constructor(options) {
-        this.options = options || DEFAULT_OPTIONS;
+        this.options = normalizeOptions(options);
         this.tracks = [];
         this.filters = {
             minDate: null,
             maxDate: null,
         };
         this.imageMarkers = [];
+        this.interactionMode = 'pan';
+        this.exportCornerPoints = [];
 
         this.map = leaflet.map('background-map', {
             center: INIT_COORDS,
             zoom: 10,
             preferCanvas: true,
         });
+
+        this.exportOverlayLayer = leaflet.layerGroup().addTo(this.map);
 
         leaflet.easyButton({
             type: 'animate',
@@ -66,18 +46,13 @@ export default class GpxMap {
                 stateName: 'default',
                 title: 'Export as png',
                 onClick: () => {
-                    let modal = ui.showModal('exportImage')
-                        .afterClose(() => modal.destroy());
-
-                    document.getElementById('render-export').onclick = (e) => {
-                        e.preventDefault();
-
-                        let output = document.getElementById('export-output');
-                        output.innerHTML = 'Rendering <i class="fa fa-cog fa-spin"></i>';
-
-                        let form = document.getElementById('export-settings').elements;
-                        this.screenshot(form.format.value, output);
-                    };
+                    ui.buildExportModal(
+                        this.map,
+                        this.getSelectedExportBounds(),
+                        (exportOptions, output) => {
+                            this.screenshot(exportOptions, output);
+                        }
+                    ).show();
                 }
             }]
         }).addTo(this.map);
@@ -124,6 +99,8 @@ export default class GpxMap {
             }],
         }).addTo(this.map);
 
+        this.initExportCornerControls();
+
         this.markScrolled = () => {
             this.map.removeEventListener('movestart', this.markScrolled);
             this.scrolled = true;
@@ -138,6 +115,274 @@ export default class GpxMap {
     clearScroll() {
         this.scrolled = false;
         this.map.addEventListener('movestart', this.markScrolled);
+    }
+
+    initExportCornerControls() {
+        this.panButton = leaflet.easyButton({
+            type: 'animate',
+            states: [{
+                icon: 'fa-hand-paper-o fa-lg',
+                stateName: 'default',
+                title: 'Pan map',
+                onClick: () => this.setInteractionMode('pan'),
+            }],
+        });
+
+        this.pickPointsButton = leaflet.easyButton({
+            type: 'animate',
+            states: [{
+                icon: 'fa-crosshairs fa-lg',
+                stateName: 'default',
+                title: 'Click map to set NW and SE export corners',
+                onClick: () => this.setInteractionMode('pickPoints'),
+            }],
+        });
+
+        this.clearPointsButton = leaflet.easyButton({
+            type: 'animate',
+            states: [{
+                icon: 'fa-times fa-lg',
+                stateName: 'default',
+                title: 'Clear NW/SE export corners',
+                onClick: () => this.clearExportCornerPoints(),
+            }],
+        });
+
+        leaflet.easyBar([
+            this.panButton,
+            this.pickPointsButton,
+            this.clearPointsButton,
+        ]).addTo(this.map);
+
+        this.clearPointsButton.disable();
+
+        const CoordControl = leaflet.Control.extend({
+            options: {
+                position: 'bottomleft',
+            },
+            onAdd: () => {
+                const container = leaflet.DomUtil.create('div', 'coord-readout');
+                container.style.display = 'none';
+                this.coordReadoutContainer = container;
+                return container;
+            },
+        });
+        this.map.addControl(new CoordControl());
+
+        this.lastHoverLatLng = null;
+        this.map.on('mousemove', (e) => {
+            if (this.interactionMode !== 'pickPoints') {
+                return;
+            }
+            this.lastHoverLatLng = this.normalizeCornerLatLng(e.latlng);
+            this.updateCoordReadout();
+        });
+
+        this.map.on('mouseout', () => {
+            if (this.interactionMode !== 'pickPoints') {
+                return;
+            }
+            this.lastHoverLatLng = null;
+            this.updateCoordReadout();
+        });
+
+        this.map.on('click', (e) => {
+            if (this.interactionMode !== 'pickPoints') {
+                return;
+            }
+            const pt = this.normalizeCornerLatLng(e.latlng);
+            if (this.exportCornerPoints.length >= 2) {
+                this.exportCornerPoints = [pt];
+            } else {
+                this.exportCornerPoints.push(pt);
+            }
+            this.renderExportCornerOverlay();
+            this.updateCoordReadout();
+        });
+
+        this.setInteractionMode('pan');
+    }
+
+    normalizeCornerLatLng(latlng) {
+        const wrapped = this.map.wrapLatLng(latlng);
+        return {
+            lat: Math.max(-85, Math.min(85, wrapped.lat)),
+            lng: Math.max(-180, Math.min(180, wrapped.lng)),
+        };
+    }
+
+    setInteractionMode(mode) {
+        this.interactionMode = mode === 'pickPoints' ? 'pickPoints' : 'pan';
+        const container = this.map.getContainer();
+
+        if (this.interactionMode === 'pickPoints') {
+            this.map.dragging.disable();
+            container.style.cursor = 'crosshair';
+            leaflet.DomUtil.addClass(this.pickPointsButton.button, 'active-tool');
+            leaflet.DomUtil.removeClass(this.panButton.button, 'active-tool');
+            this.coordReadoutContainer.style.display = '';
+            this.updateCoordReadout();
+        } else {
+            this.map.dragging.enable();
+            container.style.cursor = '';
+            leaflet.DomUtil.addClass(this.panButton.button, 'active-tool');
+            leaflet.DomUtil.removeClass(this.pickPointsButton.button, 'active-tool');
+            this.lastHoverLatLng = null;
+            this.coordReadoutContainer.style.display = 'none';
+        }
+    }
+
+    clearExportCornerPoints() {
+        this.exportCornerPoints = [];
+        this.renderExportCornerOverlay();
+        this.updateCoordReadout();
+    }
+
+    getSelectedExportBounds() {
+        if (this.exportCornerPoints.length < 2) {
+            return null;
+        }
+        const p1 = this.exportCornerPoints[0];
+        const p2 = this.exportCornerPoints[1];
+        const nwLat = Math.max(p1.lat, p2.lat);
+        const seLat = Math.min(p1.lat, p2.lat);
+        const nwLng = Math.min(p1.lng, p2.lng);
+        const seLng = Math.max(p1.lng, p2.lng);
+
+        if (nwLat <= seLat || seLng <= nwLng) {
+            return null;
+        }
+
+        return {
+            nwLat,
+            nwLng,
+            seLat,
+            seLng,
+        };
+    }
+
+    renderExportCornerOverlay() {
+        this.exportOverlayLayer.clearLayers();
+
+        if (this.exportCornerPoints.length === 0) {
+            this.clearPointsButton.disable();
+            return;
+        }
+
+        this.clearPointsButton.enable();
+
+        const crosshairStyle = {
+            color: '#ffeb3b',
+            weight: 1.5,
+            dashArray: '6, 4',
+            opacity: 0.9,
+            interactive: false,
+        };
+
+        this.exportCornerPoints.forEach((pt, idx) => {
+            // N-S crosshair line
+            leaflet.polyline([[-85.0511, pt.lng], [85.0511, pt.lng]], crosshairStyle)
+                .addTo(this.exportOverlayLayer);
+
+            // E-W crosshair line
+            leaflet.polyline([[pt.lat, -180], [pt.lat, 180]], crosshairStyle)
+                .addTo(this.exportOverlayLayer);
+
+            const marker = leaflet.marker([pt.lat, pt.lng], {
+                draggable: true,
+                icon: leaflet.divIcon({
+                    className: 'export-corner-marker',
+                    iconSize: [12, 12],
+                    iconAnchor: [6, 6],
+                }),
+            });
+
+            marker.on('click', (e) => {
+                leaflet.DomEvent.stopPropagation(e);
+            });
+
+            marker.on('drag', (e) => {
+                this.exportCornerPoints[idx] = this.normalizeCornerLatLng(e.target.getLatLng());
+                this.updateCrosshairPolylinesOnly();
+                this.updateCoordReadout();
+            });
+
+            marker.on('dragend', () => {
+                this.renderExportCornerOverlay();
+                this.updateCoordReadout();
+            });
+
+            marker.addTo(this.exportOverlayLayer);
+        });
+
+        const bounds = this.getSelectedExportBounds();
+        if (bounds) {
+            leaflet.rectangle(
+                [[bounds.nwLat, bounds.nwLng], [bounds.seLat, bounds.seLng]],
+                {
+                    color: '#ffeb3b',
+                    weight: 1.5,
+                    opacity: 0.9,
+                    fillColor: '#ffeb3b',
+                    fillOpacity: 0.1,
+                    interactive: false,
+                }
+            ).addTo(this.exportOverlayLayer);
+        }
+    }
+
+    updateCrosshairPolylinesOnly() {
+        const layers = this.exportOverlayLayer.getLayers();
+        let layerIdx = 0;
+        for (let i = 0; i < this.exportCornerPoints.length; i++) {
+            const pt = this.exportCornerPoints[i];
+            const nsLine = layers[layerIdx++];
+            const ewLine = layers[layerIdx++];
+            layerIdx++; // skip marker being dragged
+            if (nsLine && typeof nsLine.setLatLngs === 'function') {
+                nsLine.setLatLngs([[-85.0511, pt.lng], [85.0511, pt.lng]]);
+            }
+            if (ewLine && typeof ewLine.setLatLngs === 'function') {
+                ewLine.setLatLngs([[pt.lat, -180], [pt.lat, 180]]);
+            }
+        }
+        const rect = layers[layerIdx];
+        const bounds = this.getSelectedExportBounds();
+        if (rect && bounds && typeof rect.setBounds === 'function') {
+            rect.setBounds([[bounds.nwLat, bounds.nwLng], [bounds.seLat, bounds.seLng]]);
+        }
+    }
+
+    updateCoordReadout() {
+        if (!this.coordReadoutContainer || this.interactionMode !== 'pickPoints') {
+            return;
+        }
+
+        const coordLine = this.lastHoverLatLng
+            ? `Lat: ${this.lastHoverLatLng.lat.toFixed(6)}, Lng: ${this.lastHoverLatLng.lng.toFixed(6)}`
+            : 'Move mouse over map';
+
+        let hint;
+        const bounds = this.getSelectedExportBounds();
+        if (this.exportCornerPoints.length === 0) {
+            hint = 'Click map to set 1st corner (NW)';
+        } else if (this.exportCornerPoints.length === 1) {
+            const p1 = this.exportCornerPoints[0];
+            hint = `1st corner: ${p1.lat.toFixed(4)}, ${p1.lng.toFixed(4)} — click to set 2nd corner (SE)`;
+        } else if (bounds) {
+            hint = `NW: ${bounds.nwLat.toFixed(4)}, ${bounds.nwLng.toFixed(4)} | SE: ${bounds.seLat.toFixed(4)}, ${bounds.seLng.toFixed(4)} (click to reset)`;
+        } else {
+            hint = 'Corners share a line — drag a point or click to reset';
+        }
+
+        this.coordReadoutContainer.innerHTML = '';
+        const coordDiv = document.createElement('div');
+        coordDiv.textContent = coordLine;
+        const hintDiv = document.createElement('div');
+        hintDiv.className = 'coord-readout-hint';
+        hintDiv.textContent = hint;
+        this.coordReadoutContainer.appendChild(coordDiv);
+        this.coordReadoutContainer.appendChild(hintDiv);
     }
 
     switchTheme(themeName) {
@@ -156,39 +401,45 @@ export default class GpxMap {
     }
 
     saveOptions(opts) {
-        window.localStorage.setItem('options', JSON.stringify(opts));
+        window.localStorage.setItem('options', JSON.stringify(normalizeOptions(opts)));
     }
 
     restoreSavedOptions() {
-        if (window.localStorage.getItem('options') === null) {
+        let saved = window.localStorage.getItem('options');
+        if (saved === null) {
             return;
         }
 
-        let opts = window.localStorage.getItem('options');
-        opts = JSON.parse(opts);
-
-        if (typeof opts === 'object') {
-            this.updateOptions(opts);
+        try {
+            let opts = JSON.parse(saved);
+            if (opts && typeof opts === 'object') {
+                this.updateOptions(opts);
+            }
+        } catch (err) {
+            console.error('Failed to restore saved options:', err);
         }
     }
 
     updateOptions(opts) {
-        if (opts.theme !== this.options.theme) {
-            this.switchTheme(opts.theme);
+        const nextOptions = normalizeOptions(opts);
+
+        if (nextOptions.theme !== this.options.theme) {
+            this.switchTheme(nextOptions.theme);
         }
 
-        if (opts.lineOptions.overrideExisting) {
-            this.tracks.forEach(({line}) => {
-                line.setStyle({
-                    color: opts.lineOptions.color,
-                    weight: opts.lineOptions.weight,
-                    opacity: opts.lineOptions.opacity,
+        if (nextOptions.lineOptions.overrideExisting) {
+            this.tracks.forEach((track) => {
+                const style = getTrackStyle(track, nextOptions);
+                track.line.setStyle({
+                    color: style.color,
+                    weight: style.weight,
+                    opacity: style.opacity,
                 });
 
-                line.redraw();
+                track.line.redraw();
             });
 
-            let markerOptions = opts.markerOptions;
+            let markerOptions = nextOptions.markerOptions;
             this.imageMarkers.forEach(i => {
                 i.setStyle({
                     color: markerOptions.color,
@@ -202,7 +453,7 @@ export default class GpxMap {
 
         }
 
-        this.options = opts;
+        this.options = nextOptions;
     }
 
     applyFilters() {
@@ -248,28 +499,8 @@ export default class GpxMap {
 
     addTrack(track) {
         this.viewAll.enable();
-        let lineOptions = Object.assign({}, this.options.lineOptions);
-
-        if (lineOptions.detectColors) {
-            // set line option color depending on activity type:
-            if (track.activityType) {
-                const color = ACTIVITY_COLORS[track.activityType.toLowerCase()];
-                if (color) {
-                    lineOptions.color = color;
-                }
-            }
-
-            // Legacy support for file-ending colors:
-            if (/-(Hike|Walk)\.gpx/.test(track.filename)) {
-                lineOptions.color = ACTIVITY_COLORS['hiking'];
-            } else if (/-Run\.gpx/.test(track.filename)) {
-                lineOptions.color = ACTIVITY_COLORS['running'];
-            } else if (/-Ride\.gpx/.test(track.filename)) {
-                lineOptions.color = ACTIVITY_COLORS['cycling'];
-            } else if (/-Swim\.gpx/.test(track.filename)) {
-                lineOptions.color = ACTIVITY_COLORS['swimming'];
-            }
-        }
+        let style = getTrackStyle(track, this.options);
+        let lineOptions = Object.assign({}, this.options.lineOptions, style);
 
         let line = leaflet.polyline(track.points, lineOptions);
         line.addTo(this.map);
@@ -334,90 +565,105 @@ export default class GpxMap {
         }
     }
 
-    screenshot(format, domNode) {
-        leafletImage(this.map, (err, canvas) => {
-            if (err) {
-                return window.alert(err);
-            }
+    screenshot(exportOptions, domNode) {
+        let options = typeof exportOptions === 'string'
+            ? { format: exportOptions, resolutionScale: 1, areaMode: 'multiplier', areaScale: 1 }
+            : exportOptions;
 
-            let link = document.createElement('a');
+        if (domNode._exportUrl) {
+            URL.revokeObjectURL(domNode._exportUrl);
+            domNode._exportUrl = null;
+        }
 
-            if (format === 'png') {
-                link.download = 'derive-export.png';
-                link.innerText = 'Download as PNG';
+        let link = document.createElement('a');
 
-                canvas.toBlob(blob => {
-                    link.href = URL.createObjectURL(blob);
+        if (options.format === 'png') {
+            exportMapToPng(this, options)
+                .then((result) => {
+                    let url = URL.createObjectURL(result.blob);
+                    domNode._exportUrl = url;
+                    link.download = 'derive-export.png';
+                    link.innerText = `Download as PNG (${result.width} x ${result.height})`;
+                    link.href = url;
                     domNode.innerText = '';
                     domNode.appendChild(link);
+                })
+                .catch((err) => {
+                    console.error(err);
+                    domNode.innerHTML = '';
+                    let span = document.createElement('span');
+                    span.className = 'failures';
+                    span.textContent = err.message || 'Failed to render PNG.';
+                    domNode.appendChild(span);
                 });
-            } else if (format === 'svg') {
-                link.innerText = 'Download as SVG';
+        } else if (options.format === 'svg') {
+            link.innerText = 'Download as SVG';
 
-                const scale = 2;
-                const bounds = this.map.getPixelBounds();
-                bounds.min = bounds.min.multiplyBy(scale);
-                bounds.max = bounds.max.multiplyBy(scale);
-                const left = bounds.min.x;
-                const top = bounds.min.y;
-                const width = bounds.getSize().x;
-                const height = bounds.getSize().y;
+            const scale = 2;
+            const bounds = this.map.getPixelBounds();
+            bounds.min = bounds.min.multiplyBy(scale);
+            bounds.max = bounds.max.multiplyBy(scale);
+            const left = bounds.min.x;
+            const top = bounds.min.y;
+            const width = bounds.getSize().x;
+            const height = bounds.getSize().y;
 
-                let svg = leaflet.SVG.create('svg');
-                let root = leaflet.SVG.create('g');
+            let svg = leaflet.SVG.create('svg');
+            let root = leaflet.SVG.create('g');
 
-                svg.setAttribute('viewBox', `${left} ${top} ${width} ${height}`);
+            svg.setAttribute('viewBox', `${left} ${top} ${width} ${height}`);
 
-                this.tracks.forEach(track => {
-                    // Project each point from LatLng, scale it up, round to
-                    // nearest 1/10 (by multiplying by 10, rounding and
-                    // dividing), and reducing by removing duplicates (when two
-                    // consecutive points have rounded to the same value)
-                    let pts = track.points.map(ll =>
-                        this.map.project(ll)
-                            .multiplyBy(scale*10)
-                            .round()
-                            .divideBy(10)
-                    ).reduce((acc,next) => {
-                        if (acc.length === 0 ||
-                                acc[acc.length-1].x !== next.x ||
-                                acc[acc.length-1].y !== next.y) {
-                            acc.push(next);
-                        }
-                        return acc;
-                    }, []);
-
-                    // If none of the points on the track are on the screen,
-                    // don't export the track
-                    if (!pts.some(pt => bounds.contains(pt))) {
-                        return;
+            this.tracks.forEach(track => {
+                // Project each point from LatLng, scale it up, round to
+                // nearest 1/10 (by multiplying by 10, rounding and
+                // dividing), and reducing by removing duplicates (when two
+                // consecutive points have rounded to the same value)
+                let pts = track.points.map(ll =>
+                    this.map.project(ll)
+                        .multiplyBy(scale * 10)
+                        .round()
+                        .divideBy(10)
+                ).reduce((acc, next) => {
+                    if (acc.length === 0 ||
+                            acc[acc.length - 1].x !== next.x ||
+                            acc[acc.length - 1].y !== next.y) {
+                        acc.push(next);
                     }
-                    let path = leaflet.SVG.pointsToPath([pts], false);
-                    let el = leaflet.SVG.create('path');
+                    return acc;
+                }, []);
 
-                    el.setAttribute('stroke', track.line.options.color);
-                    el.setAttribute('stroke-opacity', track.line.options.opacity);
-                    el.setAttribute('stroke-width', scale * track.line.options.weight);
-                    el.setAttribute('stroke-linecap', 'round');
-                    el.setAttribute('stroke-linejoin', 'round');
-                    el.setAttribute('fill', 'none');
+                // If none of the points on the track are on the screen,
+                // don't export the track
+                if (!pts.some(pt => bounds.contains(pt))) {
+                    return;
+                }
+                let path = leaflet.SVG.pointsToPath([pts], false);
+                let el = leaflet.SVG.create('path');
 
-                    el.setAttribute('d', path);
+                el.setAttribute('stroke', track.line.options.color);
+                el.setAttribute('stroke-opacity', track.line.options.opacity);
+                el.setAttribute('stroke-width', scale * track.line.options.weight);
+                el.setAttribute('stroke-linecap', 'round');
+                el.setAttribute('stroke-linejoin', 'round');
+                el.setAttribute('fill', 'none');
 
-                    root.appendChild(el);
-                });
+                el.setAttribute('d', path);
 
-                svg.appendChild(root);
+                root.appendChild(el);
+            });
 
-                let xml = (new XMLSerializer()).serializeToString(svg);
-                link.download = 'derive-export.svg';
+            svg.appendChild(root);
 
-                let blob = new Blob([xml], {type: 'application/octet-stream'});
-                link.href = URL.createObjectURL(blob);
+            let xml = (new XMLSerializer()).serializeToString(svg);
+            link.download = 'derive-export.svg';
 
-                domNode.innerText = '';
-                domNode.appendChild(link);
-            }
-        });
+            let blob = new Blob([xml], {type: 'application/octet-stream'});
+            let url = URL.createObjectURL(blob);
+            domNode._exportUrl = url;
+            link.href = url;
+
+            domNode.innerText = '';
+            domNode.appendChild(link);
+        }
     }
 }
