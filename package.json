@@ -7,9 +7,9 @@
     "type": "git"
   },
   "scripts": {
-    "serve": "webpack-serve",
+    "serve": "NODE_OPTIONS=--openssl-legacy-provider webpack-serve",
     "lint": "eslint src/*",
-    "build": "webpack -p"
+    "build": "NODE_OPTIONS=--openssl-legacy-provider webpack -p"
   },
   "author": "Erik Price <github@erikprice.net>",
   "license": "MIT",
