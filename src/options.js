@@ -78,6 +78,7 @@ export const DEFAULT_OPTIONS = {
             opacity: 0.5,
         },
     },
+    activityOrder: BUILTIN_ACTIVITY_TYPES.map(activity => activity.key),
     markerOptions: {
         color: '#00ff00',
         weight: 3,
@@ -146,6 +147,46 @@ export function getDefaultActivityStyle(activityKey, lineOptions) {
     };
 }
 
+function normalizeActivityOrder(rawOrder, activityOptions) {
+    const result = [];
+    const seen = new Set();
+
+    const addKey = (rawKey) => {
+        if (typeof rawKey !== 'string') {
+            return;
+        }
+        let key = rawKey.trim().toLowerCase();
+        if (!key) {
+            return;
+        }
+        if (LEGACY_KEY_MAP[key]) {
+            key = LEGACY_KEY_MAP[key];
+        }
+        if (!seen.has(key)) {
+            seen.add(key);
+            result.push(key);
+        }
+    };
+
+    if (Array.isArray(rawOrder)) {
+        for (const rawKey of rawOrder) {
+            addKey(rawKey);
+        }
+    }
+
+    for (const activity of BUILTIN_ACTIVITY_TYPES) {
+        addKey(activity.key);
+    }
+
+    if (isPlainObject(activityOptions)) {
+        for (const key of Object.keys(activityOptions)) {
+            addKey(key);
+        }
+    }
+
+    return result;
+}
+
 export function normalizeOptions(raw) {
     const src = isPlainObject(raw) ? raw : {};
     const rawLine = isPlainObject(src.lineOptions) ? src.lineOptions : {};
@@ -205,12 +246,14 @@ export function normalizeOptions(raw) {
         }
     }
 
+    const activityOrder = normalizeActivityOrder(src.activityOrder, activityOptions);
     const markerStyle = normalizeStyle(rawMarker, DEFAULT_OPTIONS.markerOptions);
 
     return {
         theme: AVAILABLE_THEMES.includes(src.theme) ? src.theme : DEFAULT_OPTIONS.theme,
         lineOptions,
         activityOptions,
+        activityOrder,
         markerOptions: {
             color: markerStyle.color,
             weight: markerStyle.weight,
@@ -300,6 +343,58 @@ export function getAvailableActivityTypes(tracks, opts) {
     return result;
 }
 
+export function getOrderedActivityTypes(tracks, opts) {
+    const normalized = normalizeOptions(opts);
+    const available = getAvailableActivityTypes(tracks, normalized);
+    const byKey = new Map(available.map(a => [a.key, a]));
+    const result = [];
+    const seen = new Set();
+
+    for (const key of normalized.activityOrder) {
+        if (byKey.has(key) && !seen.has(key)) {
+            seen.add(key);
+            result.push(byKey.get(key));
+        }
+    }
+
+    for (const activity of available) {
+        if (!seen.has(activity.key)) {
+            seen.add(activity.key);
+            result.push(activity);
+        }
+    }
+
+    return result;
+}
+
+export function sortTracksByActivityOrder(tracks, opts) {
+    if (!Array.isArray(tracks)) {
+        return [];
+    }
+
+    const normalized = normalizeOptions(opts);
+    const orderMap = new Map();
+    normalized.activityOrder.forEach((key, index) => {
+        orderMap.set(key, index);
+    });
+
+    const getRank = (track) => {
+        const activity = getTrackActivityType(track);
+        if (!activity) {
+            return -1;
+        }
+        if (orderMap.has(activity)) {
+            return orderMap.get(activity);
+        }
+        return normalized.activityOrder.length;
+    };
+
+    return tracks
+        .map((track, index) => ({ track, index, rank: getRank(track) }))
+        .sort((a, b) => (a.rank !== b.rank ? a.rank - b.rank : a.index - b.index))
+        .map(entry => entry.track);
+}
+
 export function getTrackStyle(track, opts) {
     const normalized = normalizeOptions(opts);
     const activity = getTrackActivityType(track);
@@ -353,7 +448,7 @@ export function parseConfigText(text) {
         throw new Error('Config file must contain a JSON object.');
     }
 
-    const expectedKeys = ['theme', 'lineOptions', 'activityOptions', 'markerOptions'];
+    const expectedKeys = ['theme', 'lineOptions', 'activityOptions', 'activityOrder', 'markerOptions'];
     const hasAnyExpectedKey = expectedKeys.some(k => Object.prototype.hasOwnProperty.call(parsed, k));
     if (!hasAnyExpectedKey) {
         throw new Error('Config file does not contain any recognized settings.');
@@ -383,6 +478,13 @@ export function parseConfigText(text) {
                     `activityOptions.${key}`
                 );
             }
+        }
+    }
+
+    if (parsed.activityOrder !== undefined) {
+        if (!Array.isArray(parsed.activityOrder)
+            || parsed.activityOrder.some(k => typeof k !== 'string')) {
+            throw new Error('Invalid "activityOrder" section: expected an array of strings.');
         }
     }
 
