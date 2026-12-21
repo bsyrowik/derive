@@ -86,6 +86,61 @@ form {
     color: #555;
 }
 
+.layer-order-hint {
+    font-size: 0.85em;
+    color: #666;
+    margin-bottom: 6px;
+}
+
+.layer-order-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.layer-order-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border: 1px solid #ddd;
+    border-radius: 3px;
+    background: #fafafa;
+}
+
+.layer-order-index {
+    min-width: 18px;
+    font-size: 0.85em;
+    color: #666;
+    text-align: right;
+}
+
+.layer-order-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    flex-shrink: 0;
+}
+
+.layer-order-label {
+    flex: 1;
+    font-size: 0.95em;
+}
+
+.layer-order-btn {
+    width: 26px;
+    height: 24px;
+    padding: 0;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.layer-order-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
 .config-actions {
     display: flex;
     gap: 10px;

@@ -4,6 +4,7 @@ import Image from './image';
 import {
     AVAILABLE_THEMES,
     getAvailableActivityTypes,
+    getOrderedActivityTypes,
     getDefaultActivityStyle,
     normalizeOptions,
     normalizeHexColor,
@@ -183,6 +184,7 @@ function handleFileSelect(map, evt) {
                 return null;
             }
             return Promise.all(files.map(handleFile)).then(() => {
+                map.applyTrackOrder();
                 map.center();
                 modal.finished();
             });
@@ -326,6 +328,25 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
         return items.join('');
     };
 
+    let renderLayerOrderItems = (options) => {
+        let ordered = getOrderedActivityTypes(tracks, options);
+        return ordered.map((activity, index) => {
+            let style = options.activityOptions[activity.key]
+                || getDefaultActivityStyle(activity.key, options.lineOptions);
+            let upDisabled = index === 0 ? 'disabled' : '';
+            let downDisabled = index === ordered.length - 1 ? 'disabled' : '';
+            let keyAttr = escapeHtml(activity.key);
+            return `
+                <div class="layer-order-row" data-activity-key="${keyAttr}">
+                    <span class="layer-order-index">${index + 1}.</span>
+                    <span class="layer-order-swatch" style="background-color: ${escapeHtml(style.color)};"></span>
+                    <span class="layer-order-label">${escapeHtml(activity.label)}</span>
+                    <button type="button" class="layer-order-btn" data-move="up" data-key="${keyAttr}" title="Draw earlier (lower)" ${upDisabled}>&uarr;</button>
+                    <button type="button" class="layer-order-btn" data-move="down" data-key="${keyAttr}" title="Draw later (on top)" ${downDisabled}>&darr;</button>
+                </div>`;
+        }).join('');
+    };
+
     let overrideExisting = currentOptions.lineOptions.overrideExisting ? 'checked' : '';
     let detect = currentOptions.lineOptions.detectColors ? 'checked' : '';
     let themes = AVAILABLE_THEMES.map(t => {
@@ -334,6 +355,7 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
     }).join('');
 
     let activityChoices = renderActivityChoices(currentOptions, selectedActivity);
+    let layerOrderItems = renderLayerOrderItems(currentOptions);
 
     let initialStyle = getTargetStyle(currentOptions, selectedActivity);
 
@@ -376,6 +398,14 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
                 value="${initialStyle.weight}">
         </div>
 
+    </fieldset>
+
+    <fieldset class="form-group">
+        <legend>Track Layer Order</legend>
+        <div class="layer-order-hint">Bottom (drawn first) &rarr; Top (overlaid last)</div>
+        <div id="activity-layer-order" class="layer-order-list">
+            ${layerOrderItems}
+        </div>
     </fieldset>
 
     <fieldset class="form-group">
@@ -530,6 +560,14 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
         document.getElementById('opacity-value').textContent = style.opacity;
     };
 
+    let syncLayerOrderList = () => {
+        let listEl = document.getElementById('activity-layer-order');
+        if (!listEl) {
+            return;
+        }
+        listEl.innerHTML = renderLayerOrderItems(currentOptions);
+    };
+
     let syncAllInputsFromOptions = () => {
         let form = document.getElementById('settings');
         if (!form) {
@@ -547,6 +585,7 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
         elements.activityType.value = selectedActivity;
 
         syncTrackInputsFromOptions();
+        syncLayerOrderList();
 
         elements.markerColor.value = currentOptions.markerOptions.color;
         elements.markerOpacity.value = currentOptions.markerOptions.opacity;
@@ -574,6 +613,7 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
         let elements = form.elements;
         let opacityValue = document.getElementById('opacity-value');
         let markerOpacityValue = document.getElementById('marker-opacity-value');
+        let layerOrderEl = document.getElementById('activity-layer-order');
         let applyBtn = document.getElementById('apply-settings');
         let settingsStatusEl = document.getElementById('settings-status');
         let downloadBtn = document.getElementById('download-config');
@@ -599,6 +639,30 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
 
         applyBtn.addEventListener('click', handleApply);
 
+        layerOrderEl.addEventListener('click', (e) => {
+            let btn = e.target.closest('button[data-move][data-key]');
+            if (!btn || btn.disabled) {
+                return;
+            }
+            let key = btn.getAttribute('data-key');
+            let direction = btn.getAttribute('data-move');
+            let orderedKeys = getOrderedActivityTypes(tracks, currentOptions).map(a => a.key);
+            let idx = orderedKeys.indexOf(key);
+            if (idx === -1) {
+                return;
+            }
+            let swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+            if (swapIdx < 0 || swapIdx >= orderedKeys.length) {
+                return;
+            }
+            let tmp = orderedKeys[idx];
+            orderedKeys[idx] = orderedKeys[swapIdx];
+            orderedKeys[swapIdx] = tmp;
+            currentOptions.activityOrder = orderedKeys;
+            applyOptions(false);
+            syncLayerOrderList();
+        });
+
         elements.activityType.addEventListener('change', () => {
             readInputsIntoOptions(false);
             selectedActivity = elements.activityType.value;
@@ -615,7 +679,10 @@ export function buildSettingsModal(tracks, opts, updateCallback) {
             applyOptions(false);
         });
 
-        elements.color.addEventListener('input', () => applyOptions(true));
+        elements.color.addEventListener('input', () => {
+            applyOptions(true);
+            syncLayerOrderList();
+        });
         elements.markerColor.addEventListener('input', () => applyOptions(false));
 
         for (let opt of ['weight']) {

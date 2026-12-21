@@ -6,6 +6,7 @@ import * as ui from './ui';
 import {
     normalizeOptions,
     getTrackStyle,
+    sortTracksByActivityOrder,
 } from './options';
 import { exportMapToPng } from './export';
 
@@ -422,6 +423,8 @@ export default class GpxMap {
 
     updateOptions(opts) {
         const nextOptions = normalizeOptions(opts);
+        const orderChanged = JSON.stringify(nextOptions.activityOrder)
+            !== JSON.stringify(this.options.activityOrder);
 
         if (nextOptions.theme !== this.options.theme) {
             this.switchTheme(nextOptions.theme);
@@ -454,6 +457,24 @@ export default class GpxMap {
         }
 
         this.options = nextOptions;
+
+        if (orderChanged) {
+            this.applyTrackOrder();
+        }
+    }
+
+    applyTrackOrder() {
+        this.tracks = sortTracksByActivityOrder(this.tracks, this.options);
+        for (const track of this.tracks) {
+            if (track.visible && track.line && typeof track.line.bringToFront === 'function') {
+                track.line.bringToFront();
+            }
+        }
+        for (const marker of this.imageMarkers) {
+            if (marker && typeof marker.bringToFront === 'function') {
+                marker.bringToFront();
+            }
+        }
     }
 
     applyFilters() {
@@ -469,6 +490,7 @@ export default class GpxMap {
             (t) => t.timestamp && dateBounds.max < t.timestamp,
         ];
 
+        let needsReorder = false;
         for (let track of this.tracks) {
             let hideTrack = filters.some(f => f(track));
 
@@ -476,9 +498,14 @@ export default class GpxMap {
                 track.line.remove();
             } else if (!hideTrack && !track.visible){
                 track.line.addTo(this.map);
+                needsReorder = true;
             }
 
             track.visible = !hideTrack;
+        }
+
+        if (needsReorder) {
+            this.applyTrackOrder();
         }
     }
 
